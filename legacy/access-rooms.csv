@@ -1,0 +1,4 @@
+RoomNo,PropertyName,RoomName,NightlyRate
+A-100,Manila Heritage Stay,Double Room,1950.00
+A-100,Manila Heritage Stay,Duplicate Room,1950.00
+A-200,,Invalid Room,0.00

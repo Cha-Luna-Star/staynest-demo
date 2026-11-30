@@ -1,0 +1,140 @@
+asyncapi: 3.0.0
+info:
+  title: StayNest Domain Events
+  version: 1.0.0
+  description: At-least-once Kafka delivery. Consumers commit only after handling and recording the event ID.
+servers:
+  docker:
+    host: kafka:9092
+    protocol: kafka
+channels:
+  events:
+    address: staynest.events
+    messages:
+      payment.succeeded: {$ref: '#/components/messages/payment.succeeded'}
+      payment.failed: {$ref: '#/components/messages/payment.failed'}
+      inventory.updated: {$ref: '#/components/messages/inventory.updated'}
+      booking.confirmed: {$ref: '#/components/messages/booking.confirmed'}
+operations:
+  publishpayment_succeeded:
+    action: send
+    channel: {$ref: '#/channels/events'}
+    messages:
+      - {$ref: '#/channels/events/messages/payment.succeeded'}
+  receivepayment_succeeded:
+    action: receive
+    channel: {$ref: '#/channels/events'}
+    messages:
+      - {$ref: '#/channels/events/messages/payment.succeeded'}
+  publishpayment_failed:
+    action: send
+    channel: {$ref: '#/channels/events'}
+    messages:
+      - {$ref: '#/channels/events/messages/payment.failed'}
+  receivepayment_failed:
+    action: receive
+    channel: {$ref: '#/channels/events'}
+    messages:
+      - {$ref: '#/channels/events/messages/payment.failed'}
+  publishinventory_updated:
+    action: send
+    channel: {$ref: '#/channels/events'}
+    messages:
+      - {$ref: '#/channels/events/messages/inventory.updated'}
+  receiveinventory_updated:
+    action: receive
+    channel: {$ref: '#/channels/events'}
+    messages:
+      - {$ref: '#/channels/events/messages/inventory.updated'}
+  publishbooking_confirmed:
+    action: send
+    channel: {$ref: '#/channels/events'}
+    messages:
+      - {$ref: '#/channels/events/messages/booking.confirmed'}
+  receivebooking_confirmed:
+    action: receive
+    channel: {$ref: '#/channels/events'}
+    messages:
+      - {$ref: '#/channels/events/messages/booking.confirmed'}
+components:
+  messages:
+    payment.succeeded:
+      name: payment.succeeded
+      contentType: application/json
+      correlationId:
+        location: '$message.payload#/correlation_id'
+      payload:
+        type: object
+        required: [id, type, version, correlation_id, occurred_at, data]
+        properties:
+          id: {type: string, format: uuid}
+          type: {type: string, enum: [payment.succeeded]}
+          version: {type: integer, enum: [1]}
+          correlation_id: {type: string, format: uuid}
+          occurred_at: {type: string, format: date-time}
+          data:
+            type: object
+            required: [payment_id, amount]
+            properties:
+              payment_id: {type: string, format: uuid}
+              amount: {type: string, pattern: '^\d{1,10}\.\d{2}$'}
+    payment.failed:
+      name: payment.failed
+      contentType: application/json
+      correlationId:
+        location: '$message.payload#/correlation_id'
+      payload:
+        type: object
+        required: [id, type, version, correlation_id, occurred_at, data]
+        properties:
+          id: {type: string, format: uuid}
+          type: {type: string, enum: [payment.failed]}
+          version: {type: integer, enum: [1]}
+          correlation_id: {type: string, format: uuid}
+          occurred_at: {type: string, format: date-time}
+          data:
+            type: object
+            required: [payment_id, amount]
+            properties:
+              payment_id: {type: string, format: uuid}
+              amount: {type: string, pattern: '^\d{1,10}\.\d{2}$'}
+    inventory.updated:
+      name: inventory.updated
+      contentType: application/json
+      correlationId:
+        location: '$message.payload#/correlation_id'
+      payload:
+        type: object
+        required: [id, type, version, correlation_id, occurred_at, data]
+        properties:
+          id: {type: string, format: uuid}
+          type: {type: string, enum: [inventory.updated]}
+          version: {type: integer, enum: [1]}
+          correlation_id: {type: string, format: uuid}
+          occurred_at: {type: string, format: date-time}
+          data:
+            type: object
+            required: [room_id, status]
+            properties:
+              room_id: {type: string, format: uuid}
+              status: {type: string, enum: [pending, confirmed, expired, cancelled]}
+    booking.confirmed:
+      name: booking.confirmed
+      contentType: application/json
+      correlationId:
+        location: '$message.payload#/correlation_id'
+      payload:
+        type: object
+        required: [id, type, version, correlation_id, occurred_at, data]
+        properties:
+          id: {type: string, format: uuid}
+          type: {type: string, enum: [booking.confirmed]}
+          version: {type: integer, enum: [1]}
+          correlation_id: {type: string, format: uuid}
+          occurred_at: {type: string, format: date-time}
+          data:
+            type: object
+            required: [booking_id, payment_id]
+            properties:
+              booking_id: {type: string, format: uuid}
+              payment_id: {type: string, format: uuid}

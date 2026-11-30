@@ -1,0 +1,109 @@
+{
+  "realm": "staynest",
+  "enabled": true,
+  "sslRequired": "none",
+  "roles": {
+    "realm": [
+      {
+        "name": "Guest"
+      },
+      {
+        "name": "Host"
+      },
+      {
+        "name": "Admin"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "staynest-ui",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8000/"
+      ],
+      "webOrigins": [
+        "http://localhost:8000"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8000/"
+      },
+      "protocolMappers": [
+        {
+          "name": "staynest-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "staynest-api",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "staynest-test",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": [
+        "http://localhost:8000/"
+      ],
+      "webOrigins": [
+        "http://localhost:8000"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8000/"
+      },
+      "protocolMappers": [
+        {
+          "name": "staynest-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "staynest-api",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "guest",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "guest@example.test",
+      "firstName": "Demo",
+      "lastName": "Guest",
+      "realmRoles": [
+        "Guest"
+      ]
+    },
+    {
+      "username": "host",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "host@example.test",
+      "firstName": "Demo",
+      "lastName": "Host",
+      "realmRoles": [
+        "Host"
+      ]
+    },
+    {
+      "username": "admin",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "admin@example.test",
+      "firstName": "Demo",
+      "lastName": "Admin",
+      "realmRoles": [
+        "Admin"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+_format_version: "3.0"
+services:
+  - name: booking
+    url: http://booking:8000
+    routes:
+      - name: bookings
+        paths: [/api/bookings, /api/admin, "~/$"]
+        strip_path: false
+  - name: inventory
+    url: http://inventory:8000
+    routes:
+      - name: rooms
+        paths: [/api/rooms]
+        strip_path: false
+  - name: payment
+    url: http://payment:8000
+    routes:
+      - name: payments
+        paths: [/api/payments]
+        strip_path: false

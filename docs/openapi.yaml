@@ -1,0 +1,266 @@
+openapi: 3.1.0
+info:
+  title: StayNest POC API
+  version: 1.0.0
+  description: Local booking and simulated payment API. Amounts are PHP decimal strings and timestamps use UTC.
+servers:
+  - url: http://localhost:8000
+security:
+  - bearer: []
+paths:
+  /api/rooms:
+    get:
+      summary: List room catalog and live availability
+      description: Guest, Host, Admin
+      parameters:
+        - name: arrival
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: departure
+          in: query
+          required: true
+          schema: {type: string, format: date}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Room'}}
+        '401':
+          description: Token or signature missing or invalid
+        '403':
+          description: Role not permitted
+        '422':
+          description: Input validation failed
+  /api/bookings:
+    post:
+      summary: Create booking and reserve room
+      description: Guest, Admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BookingRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Booking'}
+        '200':
+          description: Existing resource returned for a repeated request
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Booking'}
+        '401':
+          description: Token or signature missing or invalid
+        '403':
+          description: Role not permitted
+        '404':
+          description: Resource unavailable to caller
+        '409':
+          description: State or reservation conflict
+        '422':
+          description: Input validation failed
+  /api/bookings/{id}:
+    get:
+      summary: Retrieve an owned booking or view as Admin
+      description: Guest, Admin
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Booking'}
+        '401':
+          description: Token or signature missing or invalid
+        '403':
+          description: Role not permitted
+        '404':
+          description: Resource unavailable to caller
+  /api/bookings/{id}/cancel:
+    post:
+      summary: Cancel a pending booking and release inventory
+      description: Guest, Admin
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Booking'}
+        '401':
+          description: Token or signature missing or invalid
+        '403':
+          description: Role not permitted
+        '404':
+          description: Resource unavailable to caller
+        '409':
+          description: State or reservation conflict
+  /api/payments:
+    post:
+      summary: Create or retrieve a simulated payment
+      description: Guest, Admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payment'}
+        '200':
+          description: Existing resource returned for a repeated request
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payment'}
+        '401':
+          description: Token or signature missing or invalid
+        '403':
+          description: Role not permitted
+        '404':
+          description: Resource unavailable to caller
+        '409':
+          description: State or reservation conflict
+        '422':
+          description: Input validation failed
+  /api/payments/{id}/simulate:
+    post:
+      summary: Generate and process a signed simulated webhook
+      description: Guest, Admin
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Simulation'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payment'}
+        '401':
+          description: Token or signature missing or invalid
+        '403':
+          description: Role not permitted
+        '404':
+          description: Resource unavailable to caller
+        '409':
+          description: State or reservation conflict
+        '422':
+          description: Input validation failed
+  /api/payments/webhook:
+    post:
+      summary: Apply signed simulator outcome
+      description: HMAC required. Sign the exact UTF-8 body with HMAC-SHA256 and send a lowercase hex digest.
+      security:
+        - webhookSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Webhook'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payment'}
+        '401':
+          description: Token or signature missing or invalid
+        '404':
+          description: Resource unavailable to caller
+        '422':
+          description: Input validation failed
+  /api/admin:
+    get:
+      summary: List bounded service records and integration logs
+      description: Admin
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: {type: object}}
+        '401':
+          description: Token or signature missing or invalid
+        '403':
+          description: Role not permitted
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+    webhookSignature: {type: apiKey, in: header, name: X-StayNest-Signature}
+  schemas:
+    BookingRequest:
+      type: object
+      required: [room_id, request_id, arrival, departure]
+      properties:
+        room_id: {type: string, format: uuid}
+        request_id: {type: string, format: uuid}
+        arrival: {type: string, format: date}
+        departure: {type: string, format: date}
+    PaymentRequest:
+      type: object
+      required: [booking_id]
+      properties:
+        booking_id: {type: string, format: uuid}
+    Simulation:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [succeeded, failed]}
+    Webhook:
+      type: object
+      required: [id, payment_id, status]
+      properties:
+        id: {type: string, format: uuid}
+        payment_id: {type: string, format: uuid}
+        status: {type: string, enum: [succeeded, failed]}
+    Booking:
+      type: object
+      required: [id, room_id, arrival, departure, status, amount]
+      properties:
+        id: {type: string, format: uuid}
+        owner: {type: string}
+        request_id: {type: string, format: uuid}
+        room_id: {type: string, format: uuid}
+        arrival: {type: string, format: date}
+        departure: {type: string, format: date}
+        status: {type: string, enum: [pending, confirmed, expired, cancelled]}
+        expires_at: {type: string}
+        amount: {type: string, pattern: '^\d{1,10}\.\d{2}$'}
+    Payment:
+      type: object
+      required: [id, booking_id, status, amount]
+      properties:
+        id: {type: string, format: uuid}
+        booking_id: {type: string, format: uuid}
+        status: {type: string, enum: [pending, succeeded, failed]}
+        amount: {type: string, pattern: '^\d{1,10}\.\d{2}$'}
+    Room:
+      type: object
+      required: [id, property, name, nightly, available]
+      properties:
+        id: {type: string, format: uuid}
+        property: {type: string}
+        name: {type: string}
+        nightly: {type: string, pattern: '^\d{1,10}\.\d{2}$'}
+        available: {type: boolean}

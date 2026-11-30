@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Script } from 'node:vm';
+const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+const realm = JSON.parse(read('infra/realm.json'));
+assert.deepEqual(realm.roles.realm.map(role => role.name), ['Guest','Host','Admin']);
+assert.ok(realm.clients.find(client => client.clientId === 'staynest-ui').attributes['pkce.code.challenge.method'] === 'S256');
+JSON.parse(read('composer.json'));
+const html = read('public/demo.html');
+const script = html.match(/<script>([\s\S]*?)<\/script>/);
+assert.ok(script);
+new Script(script[1]);
+const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
+assert.equal(ids.length, new Set(ids).size);
+for (const match of script[1].matchAll(/\bid\('([^']+)'\)/g)) assert.ok(ids.includes(match[1]), match[1]);
+console.log('PASS realm JSON, Composer JSON, demo JavaScript syntax, and element references');

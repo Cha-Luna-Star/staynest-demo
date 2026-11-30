@@ -1,0 +1,46 @@
+{
+    "mode": "validation",
+    "rows": [
+        {
+            "source": "access-rooms.csv",
+            "line": 2,
+            "reference": "A-100",
+            "result": "valid"
+        },
+        {
+            "source": "access-rooms.csv",
+            "line": 3,
+            "reference": "A-100",
+            "result": "duplicate"
+        },
+        {
+            "source": "access-rooms.csv",
+            "line": 4,
+            "reference": "A-200",
+            "result": "invalid"
+        },
+        {
+            "source": "excel-bookings.csv",
+            "line": 2,
+            "reference": "X-101",
+            "result": "valid"
+        },
+        {
+            "source": "excel-bookings.csv",
+            "line": 3,
+            "reference": "X-101",
+            "result": "duplicate"
+        },
+        {
+            "source": "excel-bookings.csv",
+            "line": 4,
+            "reference": "X-102",
+            "result": "invalid"
+        }
+    ],
+    "totals": {
+        "valid": 2,
+        "duplicate": 2,
+        "invalid": 2
+    }
+}

@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StayNest</title>
+<style>
+:root{font:1rem/1.55 system-ui,sans-serif;color:#172331;background:#fff;--line:#d9e1e8;--brand:#175956}
+*{box-sizing:border-box}body{margin:0}header{border-bottom:1px solid var(--line)}
+nav,main{max-width:64rem;margin:auto;padding:1rem 1.5rem}nav{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+nav strong{font-size:1.3rem;color:var(--brand)}h1{font-size:clamp(2rem,5vw,3rem);line-height:1.1;letter-spacing:-.04em}h2{font-size:1.4rem}
+section{margin:1.5rem 0;padding:1.25rem;border:1px solid var(--line);border-radius:.8rem}
+form,.actions{display:flex;flex-wrap:wrap;align-items:end;gap:.8rem}label{display:grid;gap:.3rem}
+input,button{font:inherit;padding:.55rem .8rem;border:1px solid var(--line);border-radius:.4rem}
+button{cursor:pointer;color:#fff;background:var(--brand);border-color:var(--brand)}button:disabled{cursor:default;background:#e5e7eb;color:#374151;border-color:#e5e7eb}
+button.secondary{background:#fff;color:var(--brand)}:focus-visible{outline:2px solid #246cc1;outline-offset:3px}
+#rooms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.85rem;margin-top:1rem}
+article{padding:1rem;border:1px solid var(--line);border-radius:.5rem}article h3{margin:0}
+#notice{min-height:1.6rem;color:#284656}.table-wrap{overflow:auto;margin:.75rem 0}
+table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:.55rem;border-bottom:1px solid var(--line);white-space:nowrap}
+details{margin-top:.8rem}summary{cursor:pointer;font-weight:600}#booking-details{overflow-wrap:anywhere}
+.badge{display:inline-block;border-radius:1rem;padding:.15rem .65rem;background:#edf2f7;color:#24364a;font-weight:600}
+.badge[data-status="confirmed"]{background:#d9f2e5;color:#145238}.badge[data-status="pending"]{background:#fff1d4;color:#674600}
+</style>
+</head>
+<body>
+<header><nav><strong>StayNest</strong><button id="logout" class="secondary" hidden>Sign out</button></nav></header>
+<main>
+<h1>Book a stay</h1>
+<p id="notice" role="status"></p>
+<section id="login">
+<h2>Sign in</h2>
+<p>Use your StayNest demo account to check availability and manage bookings.</p>
+<button id="signin">Continue to sign in</button>
+</section>
+<div id="workspace" hidden>
+<section>
+<h2>Room availability</h2>
+<form id="search"><label>Check-in <input type="date" name="arrival" required></label><label>Check-out <input type="date" name="departure" required></label><button>Check availability</button></form>
+<div id="rooms"></div>
+</section>
+<section id="booking" hidden>
+<h2>Booking and payment</h2>
+<p id="booking-state" class="badge" role="status"></p>
+<p id="booking-details"></p>
+<div class="actions">
+<button id="pay">Create simulated payment</button>
+<button id="success" hidden>Simulate successful payment</button>
+<button id="fail" class="secondary" hidden>Simulate failed payment</button>
+<button id="refresh" class="secondary">Refresh status</button>
+<button id="cancel" class="secondary">Cancel booking</button>
+</div>
+<p id="payment-status" role="status"></p>
+</section>
+<section id="admin" hidden><h2>Admin dashboard</h2><button id="inspect">Refresh activity</button><div id="records"></div></section>
+</div>
+</main>
+<script>
+const id = name => document.getElementById(name);
+const issuer = 'http://localhost:8080/realms/staynest';
+const oidc = issuer + '/protocol/openid-connect';
+const redirect = 'http://localhost:8000/';
+const client = 'staynest-ui';
+let token = sessionStorage.getItem('access_token');
+let bookingId = sessionStorage.getItem('booking_id');
+let payment;
+try { payment = JSON.parse(sessionStorage.getItem('payment') || 'null'); }
+catch { sessionStorage.removeItem('payment'); }
+let bookingBusy = false;
+let searchVersion = 0;
+let pollVersion = 0;
+let canBook = false;
+const requests = new Map();
+const notice = message => { id('notice').textContent = message; };
+const base64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/, '');
+const today = new Date().toISOString().slice(0,10);
+const search = id('search');
+const { arrival, departure } = search.elements;
+arrival.min = today;
+arrival.value = today;
+function updateDeparture() {
+    if (!arrival.value) return;
+    departure.min = new Date(Date.parse(arrival.value) + 86400000).toISOString().slice(0,10);
+    if (!departure.value || departure.value < departure.min) departure.value = departure.min;
+}
+updateDeparture();
+arrival.addEventListener('change', updateDeparture);
+for (const field of [arrival, departure]) {
+    field.addEventListener('change', () => {
+        searchVersion++;
+        id('rooms').textContent = 'Check availability for the new dates.';
+    });
+}
+function action(button, callback) {
+    return async event => {
+        event?.preventDefault();
+        button.disabled = true;
+        notice('');
+        try { await callback(); } catch (error) { notice(error.message); }
+        finally { button.disabled = false; }
+    };
+}
+async function api(path, data) {
+    const response = await fetch('/api/' + path, {
+        method: data === undefined ? 'GET' : 'POST',
+        headers: {Accept:'application/json', 'Content-Type':'application/json', Authorization:'Bearer ' + token},
+        body: data === undefined ? undefined : JSON.stringify(data),
+    });
+    if (response.status === 401) {
+        sessionStorage.removeItem('access_token');
+        token = null;
+        id('workspace').hidden = id('logout').hidden = true;
+        id('login').hidden = false;
+        throw new Error('Your session expired. Sign in to continue.');
+    }
+    const result = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(result?.message || 'Request failed (' + response.status + ')');
+    if (result === null) throw new Error('The server returned an unexpected response. Try again.');
+    return result;
+}
+id('signin').onclick = action(id('signin'), async () => {
+    const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)));
+    const state = crypto.randomUUID();
+    sessionStorage.setItem('oidc', JSON.stringify({verifier,state}));
+    const params = new URLSearchParams({client_id:client,redirect_uri:redirect,response_type:'code',scope:'openid',state,
+        code_challenge_method:'S256',code_challenge:base64url(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)))});
+    location.assign(oidc+'/auth?'+params);
+});
+id('logout').onclick = () => {
+    const hint = sessionStorage.getItem('id_token');
+    sessionStorage.clear();
+    const params = new URLSearchParams({id_token_hint:hint,post_logout_redirect_uri:redirect});
+    location.assign(oidc+'/logout?'+params);
+};
+
+function savePayment(value) {
+    payment = value;
+    if (value) sessionStorage.setItem('payment', JSON.stringify(value));
+    else sessionStorage.removeItem('payment');
+}
+function bookingAction(button, callback) {
+    return action(button, async () => {
+        if (bookingBusy) return;
+        bookingBusy = true;
+        const controls = [...document.querySelectorAll('#booking button, #rooms button')];
+        const enabled = controls.filter(control => !control.disabled);
+        enabled.forEach(control => { control.disabled = true; });
+        try { await callback(); }
+        finally {
+            bookingBusy = false;
+            enabled.forEach(control => { control.disabled = false; });
+        }
+    });
+}
+function showBooking(booking) {
+    id('booking').hidden = false;
+    id('booking-state').dataset.status = booking.status;
+    id('booking-state').textContent = booking.status.charAt(0).toUpperCase() + booking.status.slice(1);
+    const pending = booking.status === 'pending';
+    const expires = new Date(booking.expires_at.replace(' ', 'T') + 'Z');
+    id('booking-details').textContent = booking.arrival+' to '+booking.departure+' | PHP '+booking.amount+
+        (pending ? ' | Hold ends '+expires.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : '')+' | '+booking.id;
+    const currentPayment = payment?.booking_id === booking.id ? payment : null;
+    id('pay').hidden = !pending || Boolean(currentPayment);
+    id('cancel').hidden = !pending || currentPayment?.status === 'succeeded';
+    id('success').hidden = id('fail').hidden = !pending || currentPayment?.status !== 'pending';
+    id('payment-status').textContent = ({
+        pending: 'Choose a simulated outcome.',
+        failed: 'Payment failed. Cancel this booking or let the hold expire before trying again.',
+        succeeded: pending ? 'Payment received. Waiting for booking confirmation...' : 'Simulated payment received.',
+    })[currentPayment?.status] || '';
+}
+async function refreshBooking() {
+    const selected = bookingId;
+    const booking = await api('bookings/'+selected);
+    if (selected === bookingId) showBooking(booking);
+    return booking;
+}
+async function watchConfirmation() {
+    const version = ++pollVersion;
+    for (let attempt = 0; attempt < 30 && version === pollVersion; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        if (version !== pollVersion) return;
+        const booking = await refreshBooking();
+        if (booking.status !== 'pending') return;
+    }
+    if (version === pollVersion) notice('Confirmation is taking longer than expected. You can refresh the status.');
+}
+function resumeConfirmation() {
+    watchConfirmation().catch(error => notice(error.message));
+}
+search.onsubmit = action(search.querySelector('button'),async () => {
+    if (!search.reportValidity()) return;
+    const version = ++searchVersion;
+    const dates = Object.fromEntries(new FormData(search));
+    id('rooms').textContent = 'Checking availability...';
+    let rooms;
+    try { rooms = await api('rooms?'+new URLSearchParams(dates)); }
+    catch (error) {
+        if (version !== searchVersion) return;
+        id('rooms').textContent = 'Availability could not be loaded.';
+        throw error;
+    }
+    if (version !== searchVersion) return;
+    id('rooms').replaceChildren();
+    if (!rooms.length) id('rooms').textContent = 'No rooms in the catalog.';
+    for (const room of rooms) {
+        const card = document.createElement('article');
+        const title = document.createElement('h3');
+        const details = document.createElement('p');
+        const button = document.createElement('button');
+        title.textContent = room.property;
+        details.textContent = room.name+' · PHP '+room.nightly+' per night';
+        button.textContent = room.available ? 'Reserve room' : 'Unavailable';
+        button.disabled = !room.available;
+        button.hidden = !canBook;
+        button.onclick = bookingAction(button,async () => {
+            if (!confirm('Reserve '+room.name+' from '+dates.arrival+' to '+dates.departure+'?')) return;
+            const key = [room.id,dates.arrival,dates.departure].join('/');
+            if (!requests.has(key)) requests.set(key,crypto.randomUUID());
+            const booking = await api('bookings',{...dates,room_id:room.id,request_id:requests.get(key)});
+            requests.delete(key);
+            bookingId = booking.id;
+            sessionStorage.setItem('booking_id',bookingId);
+            pollVersion++;
+            savePayment(null);
+            showBooking(booking);
+            id('booking').scrollIntoView({block:'nearest'});
+            await search.onsubmit();
+        });
+        card.append(title,details,button);
+        id('rooms').append(card);
+    }
+});
+
+id('pay').onclick = bookingAction(id('pay'), async () => {
+    savePayment(await api('payments',{booking_id:bookingId}));
+    const booking = await refreshBooking();
+    if (payment.status === 'succeeded' && booking.status === 'pending') resumeConfirmation();
+});
+for (const [button,status] of [[id('success'),'succeeded'],[id('fail'),'failed']]) {
+    button.onclick = bookingAction(button,async () => {
+        savePayment(await api('payments/'+payment.id+'/simulate',{status}));
+        const booking = await refreshBooking();
+        if (payment.status === 'succeeded' && booking.status === 'pending') resumeConfirmation();
+    });
+}
+id('refresh').onclick = bookingAction(id('refresh'), refreshBooking);
+id('cancel').onclick = bookingAction(id('cancel'),async () => {
+    if (!confirm('Cancel this booking and release the room?')) return;
+    pollVersion++;
+    showBooking(await api('bookings/'+bookingId+'/cancel',{}));
+    await search.onsubmit();
+});
+
+function appendTable(group, rows, columns) {
+    const frame = document.createElement('div');
+    frame.className = 'table-wrap';
+    const table = document.createElement('table');
+    const heading = table.createTHead().insertRow();
+    for (const [,label] of columns) {
+        const cell = document.createElement('th');
+        cell.scope = 'col';
+        cell.textContent = label;
+        heading.append(cell);
+    }
+    const body = table.createTBody();
+    for (const row of rows) {
+        const entry = body.insertRow();
+        for (const [field] of columns) entry.insertCell().textContent = row[field] ?? '-';
+    }
+    frame.append(table);
+    group.append(frame);
+}
+const adminSections = {
+    booking: ['Bookings', [['id','Booking ID'],['arrival','Check-in'],['departure','Check-out'],['status','Status'],['amount','Amount (PHP)']]],
+    inventory: ['Room holds', [['id','Booking ID'],['room_id','Room ID'],['status','Status'],['expires_at','Expires (UTC)']]],
+    payment: ['Payments', [['booking_id','Booking ID'],['status','Status'],['amount','Amount (PHP)']]],
+    notification: ['Notifications'],
+    channel: ['Channel sync'],
+};
+async function loadAdmin() {
+    const result = await api('admin');
+    const groups = [];
+    for (const [service, [label, columns]] of Object.entries(adminSections)) {
+        const {records, logs} = result[service];
+        const group = document.createElement('details');
+        const heading = document.createElement('summary');
+        heading.textContent = label+' ('+(columns ? records.length : logs.length)+')';
+        group.append(heading);
+        if (columns && records.length) appendTable(group, records, columns);
+        if (logs.length) appendTable(group, logs, [['message','Activity'],['created_at','Time (UTC)'],['correlation_id','Booking ID']]);
+        if (!(columns && records.length) && !logs.length) {
+            const empty = document.createElement('p');
+            empty.textContent = 'No activity yet.';
+            group.append(empty);
+        }
+        groups.push(group);
+    }
+    id('records').replaceChildren(...groups);
+}
+id('inspect').onclick = action(id('inspect'), loadAdmin);
+(async () => {
+    const params = new URLSearchParams(location.search);
+    if (params.has('code')) {
+        const saved = JSON.parse(sessionStorage.getItem('oidc') || 'null');
+        sessionStorage.removeItem('oidc');
+        history.replaceState(null,'',redirect);
+        if (!saved || params.get('state') !== saved.state) throw new Error('Sign-in state could not be verified.');
+        const response = await fetch(oidc+'/token',{method:'POST',body:new URLSearchParams({
+            grant_type:'authorization_code',client_id:client,redirect_uri:redirect,
+            code:params.get('code'),code_verifier:saved.verifier,
+        })});
+        if (!response.ok) throw new Error('Sign-in could not be completed.');
+        const result = await response.json();
+        token = result.access_token;
+        sessionStorage.setItem('access_token',token);
+        sessionStorage.setItem('id_token',result.id_token);
+    }
+    if (!token) return;
+    const payload = token.split('.')[1].replaceAll('-','+').replaceAll('_','/');
+    const claims = JSON.parse(atob(payload));
+    if (claims.exp * 1000 <= Date.now()) {
+        sessionStorage.removeItem('access_token');
+        notice('Your session expired. Sign in again.');
+        return;
+    }
+    const roles = claims.realm_access?.roles || [];
+    canBook = roles.includes('Guest') || roles.includes('Admin');
+    id('login').hidden = true;
+    id('workspace').hidden = id('logout').hidden = false;
+    id('admin').hidden = !roles.includes('Admin');
+    await Promise.all([
+        search.onsubmit(),
+        ...(roles.includes('Admin') ? [id('inspect').onclick()] : []),
+        ...(bookingId && canBook ? [refreshBooking().then(booking => {
+            if (payment?.booking_id === booking.id && payment.status === 'succeeded' && booking.status === 'pending') resumeConfirmation();
+        })] : []),
+    ]);
+})().catch(error => notice(error.message));
+</script>
+</body>
+</html>
